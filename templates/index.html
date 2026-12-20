@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Equipment Monitoring</title>
+    <script>
+        setInterval(() => {
+            fetch("/api/live")
+                .then(response => response.json())
+                .then(data => {
+                    const statusParagraph = document.getElementById("status");
+                    if (data.connected) {
+                        statusParagraph.textContent = "MQTT connected";
+                    } else {
+                        statusParagraph.textContent = "MQTT disconnected";
+                    }
+                })
+                .catch(error => {
+                    console.error("Error fetching data:", error);
+                });
+        }, 1000);
+    </script>
+</head>
+<body>
+    <h1>Smart Equipment Monitoring</h1>
+    <p id="status">MQTT disconnected</p>
+    <div id="devices">No data</div>
+</body>
+</html>

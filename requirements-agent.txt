@@ -1,0 +1,5 @@
+-r requirements.txt
+aider-chat==0.86.2
+beautifulsoup4
+numpy
+requests

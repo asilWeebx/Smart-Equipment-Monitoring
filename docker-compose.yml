@@ -1,0 +1,56 @@
+name: smart-equipment-monitoring
+
+services:
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set it in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-equipment}
+      MYSQL_USER: ${MYSQL_USER:-equipment}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set it in .env}
+
+    ports:
+      - "127.0.0.1:3308:3306"
+
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysqladmin ping -h 127.0.0.1 -u root --silent
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  app:
+    build: .
+    image: smart-equipment-monitoring:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+
+    environment:
+      MQTT_HOST: ${MQTT_HOST:-}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_TOPIC: ${MQTT_TOPIC:-group01/#}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-equipment}
+      MYSQL_USER: ${MYSQL_USER:-equipment}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set it in .env}
+
+    ports:
+      - "127.0.0.1:5055:5055"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql_data:

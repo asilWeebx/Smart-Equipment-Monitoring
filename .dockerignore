@@ -1,0 +1,15 @@
+.git
+.env
+venv
+.venv
+__pycache__
+.pytest_cache
+.aider*
+knowledge.json
+rag_context.md
+agent.py
+requirements-agent.txt
+tests
+docs
+prompts
+*.pdf
