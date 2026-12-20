@@ -1,0 +1,11 @@
+.env
+venv/
+.venv/
+__pycache__/
+.pytest_cache/
+.aider*
+knowledge.json
+rag_context.md
+.DS_Store
+.vscode/
+.idea/

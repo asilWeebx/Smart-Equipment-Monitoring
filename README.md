@@ -1,1 +1,96 @@
 # Smart-Equipment-Monitoring
+
+Real-time monitoring dashboard for three simulated industrial machines.
+INHA, Programming with Python, Group 1.
+
+Machine data arrives over MQTT (`group01/#`), is validated, stored in MySQL and
+shown on a Flask dashboard that updates without reloading the page.
+The data is synthetic and must not be used for real industrial control.
+
+## Structure
+
+| File | Purpose | Branch |
+| --- | --- | --- |
+| `agent.py`, `config.py`, `reading.py`, `main.py`, `Dockerfile`, `Jenkinsfile` | RAG coding agent, shared base, deployment | `feature/agent-devops` |
+| `mqtt_client.py` | MQTT connection, JSON validation, live state | `feature/mqtt` |
+| `storage.py`, `db/init.sql` | MySQL storage, duplicates, history | `feature/storage` |
+| `analytics.py`, `charts.py` | Average, peak, alarms, Matplotlib charts | `feature/analytics` |
+| `app.py`, `templates/` | Flask pages and JSON API | `feature/dashboard` |
+| `prompts/` | Development prompt of each module | with its module |
+| `docs/data_dictionary.md` | MQTT fields, types, units | `feature/mqtt` |
+
+`reading.py` is the data format shared by every module, change it only together.
+
+## Run locally
+
+Python 3.12 is required.
+
+```bash
+python3.12 -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env            # then fill in the values
+docker compose up -d mysql      # database only
+python main.py
+```
+
+Open http://127.0.0.1:5055
+
+## Tests
+
+```bash
+python -m pytest
+```
+
+Tests never connect to the live broker or the real database.
+
+## Run with Docker
+
+```bash
+docker compose up -d --build
+```
+
+This starts MySQL and the application, also on http://127.0.0.1:5055
+
+## Coding agent
+
+The group maintains `agent.py`, the prompts and the tests. The agent writes the
+application code:
+
+1. It takes the task from `prompts/<module>.md` or from the keyboard.
+2. It retrieves related documentation from the RAG knowledge base.
+3. Aider writes the code with a local Ollama model.
+4. The agent runs the tests and returns errors to the model, up to three times.
+5. It shows the changes and asks for approval.
+6. After `y` it commits the code and pushes the current branch to GitHub.
+
+```bash
+pip install -r requirements-agent.txt
+ollama pull qwen2.5-coder:3b
+ollama pull nomic-embed-text
+
+python agent.py --index                          # build the knowledge base
+python agent.py --search "reconnect to broker"   # check retrieval
+python agent.py mqtt                             # develop one module
+```
+
+Base modules, in this order: `config`, `reading`, `database`, `page`, `app`, `main`.
+Group modules: `mqtt`, `storage`, `analytics`, `charts`, `dashboard`.
+
+## Team workflow
+
+1. Create your branch: `git switch -c feature/mqtt`
+2. Complete `prompts/mqtt.md`, write `tests/test_mqtt_client.py` and commit both.
+3. Run `python agent.py mqtt`, read the code it shows and approve it with `y`.
+4. Open a Pull Request to `main`.
+5. After a merge, update your branch: `git pull origin main`
+
+Nobody pushes to `main` directly. Each student commits from their own account.
+Never commit `.env` or broker credentials.
+
+## CI/CD
+
+Jenkins checks GitHub every two minutes and runs: checkout, syntax check,
+tests, image build, deployment, HTTP check of `/health`.
+It needs a *Secret file* credential with the ID `equipment-monitoring-env`
+that contains the completed `.env` file.
