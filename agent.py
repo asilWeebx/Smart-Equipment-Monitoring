@@ -33,9 +33,18 @@ MODULES = {
 }
 
 
+# MQTT broker connection parameters
+# The host, user name and password are only in .env, config.py reads them.
+
+MQTT_PORT = 8883
+MQTT_TLS = True
+MQTT_TOPIC_PREFIX = "group01"
+MQTT_TOPIC = MQTT_TOPIC_PREFIX + "/#"
+
+
 # Rules for every task. The task of each module is in prompts/<module>.md
 
-DEVELOPMENT_PROMPT = """
+DEVELOPMENT_PROMPT = f"""
 Project: real-time monitoring of three industrial machines.
 Stack: Python 3.12, Flask, paho-mqtt 2, mysql-connector-python, Matplotlib, Pytest.
 Data flow: MQTT message -> Reading -> LiveState and MySQL -> Flask JSON API -> web page.
@@ -44,9 +53,14 @@ Functions use every reading they receive, without filtering.
 Read every setting from config.py. Never write a host, user or password in the code.
 Use exactly the file, class, function and parameter names given in the task.
 JSON keys, types and units are in docs/data_dictionary.md. Do not invent other keys.
+MQTT broker: port {MQTT_PORT}, TLS {"on" if MQTT_TLS else "off"}, subscription {MQTT_TOPIC}.
+Device topics look like {MQTT_TOPIC_PREFIX}/industrial/machine01.
 Create the MQTT client with mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).
+When config.MQTT_TLS is True, call client.tls_set(ca_certs=config.MQTT_CA_CERTS or None) before connecting.
+Call client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD) only when config.MQTT_USERNAME is not empty.
 Subscribe in on_connect(client, userdata, flags, reason_code, properties).
 Use reconnect_delay_set, connect_async and loop_start, so a lost broker does not stop the app.
+Alarm limits come from config.ALARM_THRESHOLDS. Never write a limit in the code.
 Protect data shared between threads with threading.Lock.
 Malformed payloads and unsupported topics must not crash the application.
 Use SQL parameters (%s). Topic, run ID and sequence number identify a duplicate.
@@ -74,6 +88,8 @@ DOCUMENTATION = [
     # MQTT
     "https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html",
     "https://eclipse.dev/paho/files/paho.mqtt.python/html/migrations.html",
+    # MQTT over TLS
+    "https://mosquitto.org/man/mosquitto-tls-7.html",
     # Flask and JSON APIs
     "https://flask.palletsprojects.com/en/stable/quickstart/",
     "https://flask.palletsprojects.com/en/stable/patterns/javascript/",
