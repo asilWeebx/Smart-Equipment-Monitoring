@@ -36,6 +36,28 @@ python main.py
 
 Open http://127.0.0.1:5055
 
+## Settings
+
+Every setting is read from the environment or `.env` by `config.py`.
+`.env.example` lists all of them. Never commit `.env`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MQTT_HOST` | empty | Broker address, given by the teacher |
+| `MQTT_PORT` | `8883` | Broker port. Local Mosquitto uses `1883` |
+| `MQTT_TLS` | `true` | Encrypted connection. Set `false` for local Mosquitto and the simulator |
+| `MQTT_CA_CERTS` | empty | CA certificate file. Empty means the system certificates |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | empty | Broker credentials, only in `.env` |
+| `MQTT_TOPIC` | `group01/#` | Subscription of Group 1 |
+| `ALARM_TEMPERATURE_HIGH` | `80` | Event when the temperature is above it, °C |
+| `ALARM_VIBRATION_HIGH` | `4.5` | Event when the vibration is above it, mm/s |
+| `ALARM_OIL_LEVEL_LOW` | `25` | Event when the oil level is below it, % |
+| `STALE_SECONDS` | `10` | Data of a machine older than this is marked stale |
+
+The alarm defaults follow the warning limits of the simulator. The vibration
+limit is the start of zone C of ISO 10816 for large machines. Change them in
+`.env` when the Data Dictionary gives other limits.
+
 ## Tests
 
 ```bash
@@ -62,7 +84,9 @@ application code:
 3. Aider writes the code with a local Ollama model.
 4. The agent runs the tests and returns errors to the model, up to three times.
 5. It shows the changes and asks for approval.
-6. After `y` it commits the code and pushes the current branch to GitHub.
+6. After `y` Aider commits the code and pushes the current branch with its
+   `/git` command. Every agent commit names Aider as co-author
+   (`Co-authored-by: aider ...`), so Aider appears among the contributors.
 
 ```bash
 pip install -r requirements-agent.txt
@@ -73,6 +97,10 @@ python agent.py --index                          # build the knowledge base
 python agent.py --search "reconnect to broker"   # check retrieval
 python agent.py mqtt                             # develop one module
 ```
+
+The sources of the knowledge base and how retrieval works are described in
+[docs/rag.md](docs/rag.md). The broker port, TLS and topic prefix given to the
+model are at the top of `agent.py`.
 
 Base modules, in this order: `config`, `reading`, `database`, `page`, `app`, `main`.
 Group modules: `mqtt`, `storage`, `analytics`, `charts`, `dashboard`.

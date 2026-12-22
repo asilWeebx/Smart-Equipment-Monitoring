@@ -7,6 +7,7 @@ python agent.py mqtt                develop one module from prompts/mqtt.md
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -33,9 +34,18 @@ MODULES = {
 }
 
 
+# MQTT broker connection parameters
+# The host, user name and password are only in .env, config.py reads them.
+
+MQTT_PORT = 8883
+MQTT_TLS = True
+MQTT_TOPIC_PREFIX = "group01"
+MQTT_TOPIC = MQTT_TOPIC_PREFIX + "/#"
+
+
 # Rules for every task. The task of each module is in prompts/<module>.md
 
-DEVELOPMENT_PROMPT = """
+DEVELOPMENT_PROMPT = f"""
 Project: real-time monitoring of three industrial machines.
 Stack: Python 3.12, Flask, paho-mqtt 2, mysql-connector-python, Matplotlib, Pytest.
 Data flow: MQTT message -> Reading -> LiveState and MySQL -> Flask JSON API -> web page.
@@ -44,9 +54,14 @@ Functions use every reading they receive, without filtering.
 Read every setting from config.py. Never write a host, user or password in the code.
 Use exactly the file, class, function and parameter names given in the task.
 JSON keys, types and units are in docs/data_dictionary.md. Do not invent other keys.
+MQTT broker: port {MQTT_PORT}, TLS {"on" if MQTT_TLS else "off"}, subscription {MQTT_TOPIC}.
+Device topics look like {MQTT_TOPIC_PREFIX}/industrial/machine01.
 Create the MQTT client with mqtt.Client(mqtt.CallbackAPIVersion.VERSION2).
+When config.MQTT_TLS is True, call client.tls_set(ca_certs=config.MQTT_CA_CERTS or None) before connecting.
+Call client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD) only when config.MQTT_USERNAME is not empty.
 Subscribe in on_connect(client, userdata, flags, reason_code, properties).
 Use reconnect_delay_set, connect_async and loop_start, so a lost broker does not stop the app.
+Alarm limits come from config.ALARM_THRESHOLDS. Never write a limit in the code.
 Protect data shared between threads with threading.Lock.
 Malformed payloads and unsupported topics must not crash the application.
 Use SQL parameters (%s). Topic, run ID and sequence number identify a duplicate.
@@ -63,6 +78,7 @@ CODING_MODEL = "ollama_chat/qwen2.5-coder:3b"
 
 DATABASE = Path("knowledge.json")
 CONTEXT = Path("rag_context.md")
+GIT_COMMANDS = Path(".aider.git_commands")
 
 CHUNK_SIZE = 1200
 TOP_K = 3
@@ -74,6 +90,8 @@ DOCUMENTATION = [
     # MQTT
     "https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html",
     "https://eclipse.dev/paho/files/paho.mqtt.python/html/migrations.html",
+    # MQTT over TLS
+    "https://mosquitto.org/man/mosquitto-tls-7.html",
     # Flask and JSON APIs
     "https://flask.palletsprojects.com/en/stable/quickstart/",
     "https://flask.palletsprojects.com/en/stable/patterns/javascript/",
@@ -280,6 +298,40 @@ def develop(task, files, test_file):
     return False
 
 
+# Aider commits and pushes with its /git command.
+# The Co-authored-by line names Aider as co-author, as in Aider's own commits.
+
+def aider_push(task, branch):
+    title = re.sub(r"[^\w\s.,:;()/=+'#@\[\]-]", "", task.splitlines()[0])
+    coauthor = f"Co-authored-by: aider ({CODING_MODEL}) <aider@aider.chat>"
+
+    GIT_COMMANDS.write_text(
+        f'/git commit -a -m "RAG agent: {title}" -m "{coauthor}"\n'
+        f"/git push -u origin {branch}\n",
+        encoding="utf-8"
+    )
+
+    subprocess.run([
+        "aider",
+        "--model", CODING_MODEL,
+        "--no-analytics",
+        "--no-check-update",
+        "--no-show-model-warnings",
+        "--map-tokens", "0",
+        "--yes-always",
+        "--load", str(GIT_COMMANDS),
+        "--exit"
+    ])
+
+    hashes = subprocess.run(
+        ["git", "rev-parse", "HEAD", "origin/" + branch],
+        capture_output=True,
+        text=True
+    ).stdout.split()
+
+    return len(hashes) == 2 and hashes[0] == hashes[1]
+
+
 # Commit and push after human approval
 
 def publish(task, files, branch):
@@ -298,20 +350,11 @@ def publish(task, files, branch):
         print("Changes remain local.")
         return
 
-    commands = [
-        ["git", "add", *files],
-        ["git", "commit", "-m", "RAG agent: " + task.splitlines()[0]],
-        ["git", "push", "-u", "origin", branch]
-    ]
+    if not aider_push(task, branch):
+        print("Git operation failed.")
+        return
 
-    for command in commands:
-        code, _ = run(command)
-
-        if code != 0:
-            print("Git operation failed.")
-            return
-
-    print("Code pushed. Open a Pull Request to main.")
+    print("Aider pushed the code. Open a Pull Request to main.")
 
 
 # Main agent workflow

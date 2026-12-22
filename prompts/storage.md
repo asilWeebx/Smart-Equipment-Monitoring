@@ -9,3 +9,5 @@ class Storage:
 - events(limit=50) -> list of Event, newest first.
 
 Use mysql.connector and %s parameters. Store telemetry as JSON text.
+Every method opens its own connection with mysql.connector.connect(**mysql_config)
+and closes it, so the tests can replace mysql.connector.connect with a fake one.
