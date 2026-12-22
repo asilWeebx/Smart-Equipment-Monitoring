@@ -77,6 +77,7 @@ CODING_MODEL = "ollama_chat/qwen2.5-coder:3b"
 
 DATABASE = Path("knowledge.json")
 CONTEXT = Path("rag_context.md")
+GIT_COMMANDS = Path(".aider.git_commands")
 
 CHUNK_SIZE = 1200
 TOP_K = 3
@@ -296,6 +297,36 @@ def develop(task, files, test_file):
     return False
 
 
+# Aider commits and pushes with its /commit and /git commands
+
+def aider_push(task, branch):
+    GIT_COMMANDS.write_text(
+        "/commit RAG agent: " + task.splitlines()[0] + "\n"
+        + "/git push -u origin " + branch + "\n",
+        encoding="utf-8"
+    )
+
+    subprocess.run([
+        "aider",
+        "--model", CODING_MODEL,
+        "--no-analytics",
+        "--no-check-update",
+        "--no-show-model-warnings",
+        "--map-tokens", "0",
+        "--yes-always",
+        "--load", str(GIT_COMMANDS),
+        "--exit"
+    ])
+
+    hashes = subprocess.run(
+        ["git", "rev-parse", "HEAD", "origin/" + branch],
+        capture_output=True,
+        text=True
+    ).stdout.split()
+
+    return len(hashes) == 2 and hashes[0] == hashes[1]
+
+
 # Commit and push after human approval
 
 def publish(task, files, branch):
@@ -314,20 +345,11 @@ def publish(task, files, branch):
         print("Changes remain local.")
         return
 
-    commands = [
-        ["git", "add", *files],
-        ["git", "commit", "-m", "RAG agent: " + task.splitlines()[0]],
-        ["git", "push", "-u", "origin", branch]
-    ]
+    if not aider_push(task, branch):
+        print("Git operation failed.")
+        return
 
-    for command in commands:
-        code, _ = run(command)
-
-        if code != 0:
-            print("Git operation failed.")
-            return
-
-    print("Code pushed. Open a Pull Request to main.")
+    print("Aider pushed the code. Open a Pull Request to main.")
 
 
 # Main agent workflow
