@@ -7,6 +7,7 @@ python agent.py mqtt                develop one module from prompts/mqtt.md
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -297,12 +298,16 @@ def develop(task, files, test_file):
     return False
 
 
-# Aider commits and pushes with its /commit and /git commands
+# Aider commits and pushes with its /git command.
+# The Co-authored-by line names Aider as co-author, as in Aider's own commits.
 
 def aider_push(task, branch):
+    title = re.sub(r"[^\w\s.,:;()/=+'#@\[\]-]", "", task.splitlines()[0])
+    coauthor = f"Co-authored-by: aider ({CODING_MODEL}) <aider@aider.chat>"
+
     GIT_COMMANDS.write_text(
-        "/commit RAG agent: " + task.splitlines()[0] + "\n"
-        + "/git push -u origin " + branch + "\n",
+        f'/git commit -a -m "RAG agent: {title}" -m "{coauthor}"\n'
+        f"/git push -u origin {branch}\n",
         encoding="utf-8"
     )
 

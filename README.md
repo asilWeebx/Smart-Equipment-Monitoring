@@ -84,8 +84,9 @@ application code:
 3. Aider writes the code with a local Ollama model.
 4. The agent runs the tests and returns errors to the model, up to three times.
 5. It shows the changes and asks for approval.
-6. After `y` Aider commits the code with `/commit` and pushes the current branch
-   with `/git push`. Its commits show `(aider)` in the committer name.
+6. After `y` Aider commits the code and pushes the current branch with its
+   `/git` command. Every agent commit names Aider as co-author
+   (`Co-authored-by: aider ...`), so Aider appears among the contributors.
 
 ```bash
 pip install -r requirements-agent.txt
