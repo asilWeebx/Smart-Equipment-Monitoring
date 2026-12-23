@@ -17,25 +17,39 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
 - class InvalidMessage(ValueError): unsupported topic or malformed payload.
 - parse_message(topic: str, payload: bytes) -> Reading. Raises InvalidMessage for an
   unsupported topic, invalid UTF-8, invalid JSON, a non-object JSON or a missing field.
-  Every key of METADATA_KEYS and TELEMETRY_KEYS is required.
-  An invalid timestamp also raises InvalidMessage.
+  Step 1, the topic: prefix = config.MQTT_TOPIC.removesuffix("/#") and
+  parts = topic.split("/"). The topic is supported only when len(parts) == 3,
+  parts[0] == prefix and parts[1] == "industrial". Otherwise raise InvalidMessage.
+  Step 2: decode the payload and parse the JSON.
+  Step 3: every key of METADATA_KEYS and TELEMETRY_KEYS is required.
+  Step 4: an invalid timestamp also raises InvalidMessage.
   Reading(topic=topic, device_id=str, timestamp=datetime, run_id=str,
   sequence=int, synthetic=bool, telemetry={key: data[key] for key in TELEMETRY_KEYS}).
 - class LiveState with set_connected(connected), update(reading) and snapshot().
-  update() also stores time.time() as the update time of that device.
+  update() only stores the reading and time.time() for reading.device_id.
   snapshot() returns {"connected": bool, "devices": {device_id: device}}.
+  snapshot() returns every device, stale devices too.
   Each device is {"timestamp": str, "telemetry": dict, "updated": float, "stale": bool}.
-  "timestamp" is reading.timestamp.isoformat().
-  "stale" is True when the last update is older than config.STALE_SECONDS.
+  "timestamp" is reading.timestamp.isoformat(). "updated" is the stored time.time().
+  snapshot() calculates "stale" itself: time.time() - updated > config.STALE_SECONDS.
   Protect the data with threading.Lock.
 - class MqttListener with __init__(live, on_reading), start() and stop().
-  It connects to config.MQTT_HOST and config.MQTT_PORT.
-  start() creates the client with mqtt.Client(mqtt.CallbackAPIVersion.VERSION2),
-  assigns client.on_connect, client.on_disconnect and client.on_message,
-  then calls reconnect_delay_set, connect_async and loop_start.
-  When config.MQTT_TLS is True it calls tls_set(ca_certs=config.MQTT_CA_CERTS or None).
-  It calls username_pw_set only when config.MQTT_USERNAME is not empty.
-  It subscribes to config.MQTT_TOPIC, updates live and calls on_reading(reading).
-  It sets live.set_connected(True) on connect and set_connected(False) on disconnect.
-  An InvalidMessage is logged and skipped.
+  start() does these steps in this order:
+  1. client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+  2. assign client.on_connect, client.on_disconnect and client.on_message
+  3. when config.MQTT_TLS is True: client.tls_set(ca_certs=config.MQTT_CA_CERTS or None)
+  4. only when config.MQTT_USERNAME is not empty:
+     client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD)
+  5. client.reconnect_delay_set(min_delay=1, max_delay=30)
+  6. client.connect_async(config.MQTT_HOST, config.MQTT_PORT)
+  7. client.loop_start()
+  start() does not call subscribe.
+  on_connect(client, userdata, flags, reason_code, properties): when
+  reason_code.is_failure is True, log it and return. Otherwise call
+  client.subscribe(config.MQTT_TOPIC) and live.set_connected(True).
+  on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
+  call live.set_connected(False).
+  on_message(client, userdata, message): reading = parse_message(message.topic,
+  message.payload), then live.update(reading) and on_reading(reading).
+  An InvalidMessage is logged with logging.warning and skipped.
   stop() calls loop_stop and disconnect.
