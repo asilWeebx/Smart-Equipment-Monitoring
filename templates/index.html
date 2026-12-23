@@ -4,27 +4,357 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Equipment Monitoring</title>
-    <script>
-        setInterval(() => {
-            fetch("/api/live")
-                .then(response => response.json())
-                .then(data => {
-                    const statusParagraph = document.getElementById("status");
-                    if (data.connected) {
-                        statusParagraph.textContent = "MQTT connected";
-                    } else {
-                        statusParagraph.textContent = "MQTT disconnected";
-                    }
-                })
-                .catch(error => {
-                    console.error("Error fetching data:", error);
-                });
-        }, 1000);
-    </script>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f3f5f8; color: #1d2733; font: 15px/1.45 system-ui, sans-serif; }
+        header { background: #14305a; color: #fff; padding: 16px 24px; }
+        main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 32px; }
+        h1 { margin: 0 0 6px; font-size: 24px; }
+        h2 { margin: 24px 0 10px; font-size: 18px; }
+        h3 { margin: 0; font-size: 16px; }
+        p { margin: 4px 0; }
+        #status { display: inline-block; padding: 2px 10px; border-radius: 4px; background: #a32020; font-weight: 600; }
+        #status.connected { background: #1c7040; }
+        .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+        .panel { background: #fff; border: 1px solid #d5dce5; border-radius: 6px; padding: 14px 16px; }
+        .panel.stale { background: #eceef1; border-style: dashed; }
+        .card-head { display: flex; justify-content: space-between; align-items: center; }
+        .badge { padding: 1px 8px; border-radius: 4px; background: #8a5300; color: #fff; font-size: 12px; font-weight: 700; }
+        .muted { color: #55616f; font-size: 13px; }
+        .scroll { overflow: auto; }
+        #events { max-height: 420px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 5px 6px; border-bottom: 1px solid #e4e9ef; text-align: left; font-weight: 400; }
+        thead th { font-weight: 600; }
+        td.number { text-align: right; font-variant-numeric: tabular-nums; }
+        thead th.number { text-align: right; }
+        .alarm { color: #a32020; font-weight: 700; }
+        .controls { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 12px; }
+        select { padding: 4px 8px; font: inherit; }
+        .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+        .charts img { display: block; width: 100%; }
+        [hidden] { display: none !important; }
+        @media (max-width: 600px) { header, main { padding-left: 12px; padding-right: 12px; } }
+    </style>
 </head>
 <body>
+<header>
     <h1>Smart Equipment Monitoring</h1>
     <p id="status">MQTT disconnected</p>
-    <div id="devices">No data</div>
+    <p>Last update: <span id="last-update">No data</span></p>
+    <p>
+        Alarm limits: temperature above {{ thresholds.temperature_high }} °C,
+        vibration above {{ thresholds.vibration_high }} mm/s,
+        oil level below {{ thresholds.oil_level_low }} %.
+        Data is stale after {{ stale_seconds }} s.
+    </p>
+</header>
+<main>
+    <h2>Machines</h2>
+    <div id="devices" class="cards">No data</div>
+
+    <h2>History</h2>
+    <div class="controls">
+        <label>Period
+            <select id="period">
+                {% for period in periods %}
+                <option value="{{ period }}"{% if period == 15 %} selected{% endif %}>
+                    {%- if period < 60 %}Last {{ period }} minutes{% else %}Last {{ period // 60 }} h{% endif -%}
+                </option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Machine for the charts
+            <select id="machine">
+                {% for machine in machines %}
+                <option value="{{ machine }}">{{ machine }}</option>
+                {% endfor %}
+            </select>
+        </label>
+    </div>
+
+    <h3>Comparison of machines</h3>
+    <p class="muted">Average and peak are for the selected period.</p>
+    <p id="summary-error" class="alarm" hidden>Average and peak are unavailable</p>
+    <div id="comparison" class="panel scroll">No data</div>
+
+    <h2>Charts</h2>
+    <div class="charts">
+        <div class="panel">
+            <img id="chart-temperature" alt="Temperature history of the selected machine">
+            <p id="chart-temperature-error" hidden>Temperature chart is unavailable</p>
+        </div>
+        <div class="panel">
+            <img id="chart-vibration" alt="Vibration history of the selected machine">
+            <p id="chart-vibration-error" hidden>Vibration chart is unavailable</p>
+        </div>
+    </div>
+
+    <h2>Event history</h2>
+    <div id="events" class="panel scroll">No data</div>
+
+    <p class="muted">Synthetic classroom data. Not for real industrial control.</p>
+</main>
+
+<script>
+    // Telemetry keys, labels and units. Correct them here when the Data Dictionary arrives.
+    const FIELDS = {
+        temperature: ["Temperature", "°C"],
+        vibration: ["Vibration", "mm/s"],
+        pressure: ["Pressure", "bar"],
+        rotational_speed: ["Rotational speed", "rpm"],
+        electrical_load: ["Electrical load", "%"],
+        status: ["Operating status", ""],
+        oil_level: ["Oil level", "%"],
+        voltage: ["Voltage", "V"],
+        current: ["Current", "A"],
+        power: ["Power", "kW"],
+        noise_level: ["Noise level", "dB"],
+        operating_hours: ["Operating hours", "h"]
+    };
+    const MACHINES = {{ machines | tojson }};
+    const THRESHOLDS = {{ thresholds | tojson }};
+
+    let devices = {};    // last answer of /api/live
+    let summary = {};    // last answer of /api/summary
+
+    const byId = id => document.getElementById(id);
+
+    // Values from MQTT are written only as text, never as HTML.
+    function element(tag, text, className) {
+        const node = document.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        if (className) node.className = className;
+        return node;
+    }
+
+    function setText(id, text) {
+        if (byId(id).textContent !== text) byId(id).textContent = text;
+    }
+
+    function format(value, unit) {
+        if (value === null || value === undefined) return "No data";
+        const text = typeof value === "number" ? String(Math.round(value * 100) / 100) : String(value);
+        return unit ? text + " " + unit : text;
+    }
+
+    // Return "HIGH", "LOW" or an empty text when the value is normal.
+    function alarm(field, value) {
+        if (typeof value !== "number") return "";
+        if (field === "temperature" && value > THRESHOLDS.temperature_high) return "HIGH";
+        if (field === "vibration" && value > THRESHOLDS.vibration_high) return "HIGH";
+        if (field === "oil_level" && value < THRESHOLDS.oil_level_low) return "LOW";
+        return "";
+    }
+
+    function valueCell(field, value) {
+        const unit = field in FIELDS ? FIELDS[field][1] : "";
+        const mark = alarm(field, value);
+        return element("td", format(value, unit) + (mark ? " " + mark : ""), mark ? "number alarm" : "number");
+    }
+
+    function headerRow(titles, numbers) {
+        const row = element("tr");
+        titles.forEach((title, index) => {
+            const cell = element("th", title, numbers && index > 0 ? "number" : "");
+            cell.scope = "col";
+            row.append(cell);
+        });
+        const head = element("thead");
+        head.append(row);
+        return head;
+    }
+
+    function machineNames() {
+        return [...new Set([...MACHINES, ...Object.keys(devices)])].sort();
+    }
+
+    async function getJson(url, timeout) {
+        const response = await fetch(url, {signal: AbortSignal.timeout(timeout)});
+        if (!response.ok) throw new Error(url + " answered " + response.status);
+        return response.json();
+    }
+
+    // Live data
+
+    function machineCard(name, device) {
+        const card = element("section", undefined, device && device.stale ? "panel stale" : "panel");
+        const head = element("div", undefined, "card-head");
+        head.append(element("h3", name));
+        card.append(head);
+
+        if (!device) {
+            card.append(element("p", "No data"));
+            return card;
+        }
+        if (device.stale) head.append(element("span", "STALE", "badge"));
+        card.append(element("p", "Updated " + new Date(device.updated * 1000).toLocaleTimeString(), "muted"));
+
+        const table = element("table");
+        const telemetry = device.telemetry;
+        for (const field of new Set([...Object.keys(FIELDS), ...Object.keys(telemetry)])) {
+            const row = element("tr");
+            const label = element("th", field in FIELDS ? FIELDS[field][0] : field);
+            label.scope = "row";
+            row.append(label, valueCell(field, telemetry[field]));
+            table.append(row);
+        }
+        card.append(table);
+        return card;
+    }
+
+    function showDevices() {
+        if (Object.keys(devices).length === 0) {
+            setText("devices", "No data");
+            setText("last-update", "No data");
+            return;
+        }
+        byId("devices").replaceChildren(...machineNames().map(name => machineCard(name, devices[name])));
+        const latest = Math.max(...Object.values(devices).map(device => device.updated));
+        setText("last-update", new Date(latest * 1000).toLocaleString());
+
+        for (const name of machineNames()) {
+            if (![...byId("machine").options].some(option => option.value === name)) {
+                byId("machine").add(new Option(name, name));
+            }
+        }
+    }
+
+    async function loadLive() {
+        try {
+            const data = await getJson("/api/live", 5000);
+            devices = data.devices;
+            setText("status", data.connected ? "MQTT connected" : "MQTT disconnected");
+            byId("status").classList.toggle("connected", data.connected);
+        } catch (error) {
+            console.error(error);
+            setText("status", "Server unavailable");
+            byId("status").classList.remove("connected");
+            for (const device of Object.values(devices)) device.stale = true;
+        }
+        showDevices();
+        showComparison();
+    }
+
+    // Comparison of machines
+
+    function showComparison() {
+        const names = machineNames();
+        const live = field => name => devices[name] && devices[name].telemetry[field];
+        const past = (field, kind) => name => summary[name] && summary[name][field][kind];
+        const rows = [
+            ["Data", "", name => devices[name] ? (devices[name].stale ? "STALE" : "Live") : null],
+            ["Operating status", "status", live("status")],
+            ["Temperature now", "temperature", live("temperature")],
+            ["Temperature average", "temperature", past("temperature", "average")],
+            ["Temperature peak", "temperature", past("temperature", "peak")],
+            ["Vibration now", "vibration", live("vibration")],
+            ["Vibration average", "vibration", past("vibration", "average")],
+            ["Vibration peak", "vibration", past("vibration", "peak")],
+            ["Oil level", "oil_level", live("oil_level")],
+            ["Pressure", "pressure", live("pressure")],
+            ["Rotational speed", "rotational_speed", live("rotational_speed")],
+            ["Electrical load", "electrical_load", live("electrical_load")]
+        ];
+
+        const body = element("tbody");
+        for (const [title, field, read] of rows) {
+            const row = element("tr");
+            const label = element("th", title);
+            label.scope = "row";
+            row.append(label, ...names.map(name => valueCell(field, read(name))));
+            body.append(row);
+        }
+        const table = element("table");
+        table.append(headerRow(["", ...names], true), body);
+        byId("comparison").replaceChildren(table);
+    }
+
+    async function loadSummary() {
+        const minutes = byId("period").value;
+        let answer = {};
+        let failed = false;
+        try {
+            answer = (await getJson("/api/summary?minutes=" + minutes, 30000)).devices;
+        } catch (error) {
+            console.error(error);
+            failed = true;
+        }
+        if (minutes !== byId("period").value) return;    // another period was selected meanwhile
+        summary = answer;
+        byId("summary-error").hidden = !failed;
+        showComparison();
+    }
+
+    // Charts
+
+    function loadCharts() {
+        for (const kind of ["temperature", "vibration"]) {
+            const image = byId("chart-" + kind);
+            const message = byId("chart-" + kind + "-error");
+            image.onload = () => { image.hidden = false; message.hidden = true; };
+            image.onerror = () => { image.hidden = true; message.hidden = false; };
+            image.src = "/api/charts/" + kind + "?" + new URLSearchParams({
+                device: byId("machine").value,
+                minutes: byId("period").value,
+                time: Date.now()
+            });
+        }
+    }
+
+    // Events
+
+    async function loadEvents() {
+        let events;
+        try {
+            events = (await getJson("/api/events", 10000)).events;
+        } catch (error) {
+            console.error(error);
+            setText("events", "Event history is unavailable");
+            return;
+        }
+        if (events.length === 0) {
+            setText("events", "No data");
+            return;
+        }
+        const body = element("tbody");
+        for (const event of events) {
+            const row = element("tr");
+            row.append(
+                element("td", new Date(event.timestamp).toLocaleString()),
+                element("td", event.device_id),
+                element("td", event.kind.replaceAll("_", " ")),
+                element("td", format(event.value), "number"),
+                element("td", format(event.threshold), "number")
+            );
+            body.append(row);
+        }
+        const head = headerRow(["Time", "Machine", "Event", "Value", "Limit"], false);
+        head.rows[0].cells[3].className = head.rows[0].cells[4].className = "number";
+        const table = element("table");
+        table.append(head, body);
+        byId("events").replaceChildren(table);
+    }
+
+    // Run now and then every period, but never two requests of one kind at the same time.
+    function repeat(load, milliseconds) {
+        let busy = false;
+        const run = async () => {
+            if (busy) return;
+            busy = true;
+            try { await load(); } finally { busy = false; }
+        };
+        run();
+        setInterval(run, milliseconds);
+    }
+
+    byId("period").addEventListener("change", () => { loadSummary(); loadCharts(); });
+    byId("machine").addEventListener("change", loadCharts);
+
+    repeat(loadLive, 1000);
+    repeat(loadEvents, 5000);
+    repeat(loadSummary, 15000);
+    repeat(loadCharts, 15000);
+</script>
 </body>
 </html>
