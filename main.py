@@ -1,9 +1,33 @@
+import logging
 import config
+from analytics import detect_events
 from app import create_app
+from mqtt_client import LiveState, MqttListener
+from storage import Storage
+
+def handle_reading(storage, reading):
+    """Save one reading and its alarm events."""
+    try:
+        saved = storage.save_reading(reading)
+        if not saved:
+            return
+        for event in detect_events(reading, config.ALARM_THRESHOLDS):
+            storage.save_event(event)
+    except Exception as e:
+        logging.exception("Could not save the reading")
 
 def main():
-    app = create_app()
-    app.run(host="0.0.0.0", port=config.APP_PORT)
+    """Connect MQTT, MySQL, alarm events and the dashboard."""
+    logging.basicConfig(level=logging.INFO)
+    live = LiveState()
+    storage = Storage(config.MYSQL_CONFIG)
+    listener = MqttListener(live, lambda reading: handle_reading(storage, reading))
+    listener.start()
+    try:
+        app = create_app(live, storage)
+        app.run(host="0.0.0.0", port=config.APP_PORT)
+    finally:
+        listener.stop()
 
 if __name__ == "__main__":
     main()
