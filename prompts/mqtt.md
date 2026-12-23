@@ -17,14 +17,28 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
 - class InvalidMessage(ValueError): unsupported topic or malformed payload.
 - parse_message(topic: str, payload: bytes) -> Reading. Raises InvalidMessage for an
   unsupported topic, invalid UTF-8, invalid JSON, a non-object JSON or a missing field.
-  Step 1, the topic: prefix = config.MQTT_TOPIC.removesuffix("/#") and
-  parts = topic.split("/"). The topic is supported only when len(parts) == 3,
-  parts[0] == prefix and parts[1] == "industrial". Otherwise raise InvalidMessage.
-  Step 2: decode the payload and parse the JSON.
-  Step 3: every key of METADATA_KEYS and TELEMETRY_KEYS is required.
-  Step 4: an invalid timestamp also raises InvalidMessage.
-  Reading(topic=topic, device_id=str, timestamp=datetime, run_id=str,
-  sequence=int, synthetic=bool, telemetry={key: data[key] for key in TELEMETRY_KEYS}).
+  Write it like this:
+      prefix = config.MQTT_TOPIC.removesuffix("/#")
+      parts = topic.split("/")
+      if len(parts) != 3 or parts[0] != prefix or parts[1] != "industrial":
+          raise InvalidMessage("unsupported topic: " + topic)
+      try:
+          data = json.loads(payload.decode("utf-8"))
+      except (UnicodeDecodeError, json.JSONDecodeError) as error:
+          raise InvalidMessage("malformed payload") from error
+      if not isinstance(data, dict):
+          raise InvalidMessage("payload is not a JSON object")
+      for key in METADATA_KEYS + TELEMETRY_KEYS:
+          if key not in data:
+              raise InvalidMessage("missing field: " + key)
+      try:
+          timestamp = datetime.fromisoformat(data["timestamp"])
+      except (TypeError, ValueError) as error:
+          raise InvalidMessage("invalid timestamp") from error
+      return Reading(topic=topic, device_id=str(data["device_id"]),
+          timestamp=timestamp, run_id=str(data["run_id"]),
+          sequence=int(data["sequence"]), synthetic=bool(data["synthetic"]),
+          telemetry={key: data[key] for key in TELEMETRY_KEYS})
 - class LiveState with set_connected(connected), update(reading) and snapshot().
   Protect the data with threading.Lock.
   __init__: self._lock = threading.Lock(), self._connected = False, self._devices = {}.
@@ -44,8 +58,9 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
       return {"connected": self._connected, "devices": devices}
   snapshot() returns every device, stale devices too.
 - class MqttListener with __init__(live, on_reading), start() and stop().
+  __init__ stores live and on_reading and sets self._client = None.
   start() does these steps in this order:
-  1. client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+  1. client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), then self._client = client
   2. assign client.on_connect, client.on_disconnect and client.on_message
   3. when config.MQTT_TLS is True: client.tls_set(ca_certs=config.MQTT_CA_CERTS or None)
   4. only when config.MQTT_USERNAME is not empty:
@@ -65,4 +80,6 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
   on_message(client, userdata, message): reading = parse_message(message.topic,
   message.payload), then live.update(reading) and on_reading(reading).
   An InvalidMessage is logged with logging.warning and skipped.
-  stop() calls loop_stop and disconnect.
+  stop() uses the stored client:
+      self._client.loop_stop()
+      self._client.disconnect()
