@@ -1,18 +1,26 @@
 Create analytics.py with the calculations and alarm rules.
 
-Import only Event from reading. The limits are given as the thresholds parameter.
+The only import is: from reading import Event, Reading
+The file has three plain functions and no classes. Results are plain dicts and lists.
+Do not import config: the limits are given as the thresholds parameter.
 The telemetry keys are "temperature", "vibration" and "oil_level" (provisional keys
 of the simulator, see docs/data_dictionary.md).
 
 - summary(readings, field) -> {"average": float, "peak": float}.
   The values are reading.telemetry[field] of every reading. Peak is the maximum.
-  Both values are None when there are no readings.
+  Both values are None when there are no readings:
+      if not readings:
+          return {"average": None, "peak": None}
 - compare_machines(readings) -> dict. It compares the machines.
   readings is one list with the readings of all machines mixed together.
-  Group the readings by reading.device_id, then return for each machine
-  {device_id: {"temperature": summary(group, "temperature"),
-               "vibration": summary(group, "vibration")}}.
-  An empty list gives an empty dict.
+  First group them by machine, then use summary() for each group:
+      groups = {}
+      for reading in readings:
+          groups.setdefault(reading.device_id, []).append(reading)
+  Return a dict with one item for each device_id and its group:
+      {"temperature": summary(group, "temperature"),
+       "vibration": summary(group, "vibration")}
+  There is no oil level in the comparison. An empty list gives an empty dict.
 - detect_events(reading, thresholds) -> list of Event. It finds too high temperature,
   too high vibration and too low oil level.
   thresholds has the keys "temperature_high", "vibration_high" and "oil_level_low",
@@ -24,3 +32,5 @@ of the simulator, see docs/data_dictionary.md).
   Check the three rules in this order: temperature, vibration, oil level. One reading
   can give several events. Without events return an empty list.
   Event.device_id and Event.timestamp are copied from the reading.
+
+Write a one-line English docstring in each function.
