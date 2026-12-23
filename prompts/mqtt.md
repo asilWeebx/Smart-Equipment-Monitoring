@@ -26,13 +26,23 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
   Reading(topic=topic, device_id=str, timestamp=datetime, run_id=str,
   sequence=int, synthetic=bool, telemetry={key: data[key] for key in TELEMETRY_KEYS}).
 - class LiveState with set_connected(connected), update(reading) and snapshot().
-  update() only stores the reading and time.time() for reading.device_id.
-  snapshot() returns {"connected": bool, "devices": {device_id: device}}.
-  snapshot() returns every device, stale devices too.
-  Each device is {"timestamp": str, "telemetry": dict, "updated": float, "stale": bool}.
-  "timestamp" is reading.timestamp.isoformat(). "updated" is the stored time.time().
-  snapshot() calculates "stale" itself: time.time() - updated > config.STALE_SECONDS.
   Protect the data with threading.Lock.
+  __init__: self._lock = threading.Lock(), self._connected = False, self._devices = {}.
+  update() only stores a pair, nothing else:
+      self._devices[reading.device_id] = (reading, time.time())
+  update() does not calculate "stale".
+  snapshot() builds a new dict every time, with the lock held:
+      now = time.time()
+      devices = {}
+      for device_id, (reading, updated) in self._devices.items():
+          devices[device_id] = {
+              "timestamp": reading.timestamp.isoformat(),
+              "telemetry": dict(reading.telemetry),
+              "updated": updated,
+              "stale": now - updated > config.STALE_SECONDS,
+          }
+      return {"connected": self._connected, "devices": devices}
+  snapshot() returns every device, stale devices too.
 - class MqttListener with __init__(live, on_reading), start() and stop().
   start() does these steps in this order:
   1. client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -44,9 +54,12 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
   6. client.connect_async(config.MQTT_HOST, config.MQTT_PORT)
   7. client.loop_start()
   start() does not call subscribe.
-  on_connect(client, userdata, flags, reason_code, properties): when
-  reason_code.is_failure is True, log it and return. Otherwise call
-  client.subscribe(config.MQTT_TOPIC) and live.set_connected(True).
+  on_connect(client, userdata, flags, reason_code, properties):
+      if reason_code.is_failure:
+          logging.warning(...) and return
+      client.subscribe(config.MQTT_TOPIC)
+      self._live.set_connected(True)
+  on_connect must call client.subscribe, the subscription is made only there.
   on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
   call live.set_connected(False).
   on_message(client, userdata, message): reading = parse_message(message.topic,
