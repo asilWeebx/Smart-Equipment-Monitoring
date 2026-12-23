@@ -118,6 +118,23 @@ def test_invalid_timestamp_is_rejected():
         parse_message(TOPIC, encode(make_message(timestamp="yesterday")))
 
 
+@pytest.mark.parametrize("sequence", ["abc", None, [1]])
+def test_sequence_that_is_not_a_number_is_rejected(sequence):
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, encode(make_message(sequence=sequence)))
+
+
+def test_listener_survives_a_bad_sequence(fake_client):
+    received = []
+    MqttListener(LiveState(), received.append).start()
+
+    bad = mqtt.MQTTMessage(topic=TOPIC.encode())
+    bad.payload = encode(make_message(sequence="abc"))
+    fake_client.on_message(fake_client, None, bad)
+
+    assert received == []
+
+
 @pytest.mark.parametrize("topic", [
     "group01/office/printer01",
     "group02/industrial/machine01",

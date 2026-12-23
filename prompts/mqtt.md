@@ -16,7 +16,8 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
 
 - class InvalidMessage(ValueError): unsupported topic or malformed payload.
 - parse_message(topic: str, payload: bytes) -> Reading. Raises InvalidMessage for an
-  unsupported topic, invalid UTF-8, invalid JSON, a non-object JSON or a missing field.
+  unsupported topic, invalid UTF-8, invalid JSON, a non-object JSON, a missing field
+  or a sequence that is not a number.
   Write it like this:
       prefix = config.MQTT_TOPIC.removesuffix("/#")
       parts = topic.split("/")
@@ -35,9 +36,13 @@ Message format (provisional keys of the simulator, see docs/data_dictionary.md):
           timestamp = datetime.fromisoformat(data["timestamp"])
       except (TypeError, ValueError) as error:
           raise InvalidMessage("invalid timestamp") from error
+      try:
+          sequence = int(data["sequence"])
+      except (TypeError, ValueError) as error:
+          raise InvalidMessage("invalid sequence") from error
       return Reading(topic=topic, device_id=str(data["device_id"]),
           timestamp=timestamp, run_id=str(data["run_id"]),
-          sequence=int(data["sequence"]), synthetic=bool(data["synthetic"]),
+          sequence=sequence, synthetic=bool(data["synthetic"]),
           telemetry={key: data[key] for key in TELEMETRY_KEYS})
 - class LiveState with set_connected(connected), update(reading) and snapshot().
   Protect the data with threading.Lock.
