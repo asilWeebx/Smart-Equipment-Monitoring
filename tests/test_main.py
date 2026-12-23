@@ -1,15 +1,163 @@
+import logging
+from datetime import datetime, timezone
+
+import pytest
+
 import config
 import main
+from reading import Reading
+
+NOW = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
 
 
-class FakeApp:
-    def run(self, **settings):
-        self.settings = settings
+def make_reading(temperature=60.0, vibration=2.0, oil_level=70.0):
+    telemetry = {"temperature": temperature, "vibration": vibration, "oil_level": oil_level}
+    return Reading("group01/industrial/machine01", "machine01", NOW, "run-1", 1, True, telemetry)
 
 
-def test_main_runs_app_on_configured_port(monkeypatch):
-    app = FakeApp()
-    monkeypatch.setattr(main, "create_app", lambda: app)
+class FakeStorage:
+    def __init__(self, mysql_config=None, saved=True, error=None):
+        self.mysql_config = mysql_config
+        self.saved = saved
+        self.error = error
+        self.readings = []
+        self.saved_events = []
+
+    def save_reading(self, reading):
+        if self.error:
+            raise self.error
+        self.readings.append(reading)
+        return self.saved
+
+    def save_event(self, event):
+        self.saved_events.append(event)
+
+
+# One reading
+
+def test_reading_is_saved_without_events():
+    storage = FakeStorage()
+    reading = make_reading()
+    main.handle_reading(storage, reading)
+    assert storage.readings == [reading]
+    assert storage.saved_events == []
+
+
+def test_events_are_saved_for_every_crossed_limit():
+    storage = FakeStorage()
+    main.handle_reading(storage, make_reading(temperature=95.0, vibration=7.0, oil_level=10.0))
+    kinds = {event.kind for event in storage.saved_events}
+    assert kinds == {"high_temperature", "high_vibration", "low_oil_level"}
+
+
+def test_limits_come_from_config(monkeypatch):
+    # With a lower limit the same temperature becomes an event
+    thresholds = {**config.ALARM_THRESHOLDS, "temperature_high": 50.0}
+    monkeypatch.setattr(config, "ALARM_THRESHOLDS", thresholds)
+    storage = FakeStorage()
+    main.handle_reading(storage, make_reading(temperature=60.0))
+    assert [event.kind for event in storage.saved_events] == ["high_temperature"]
+    assert storage.saved_events[0].threshold == 50.0
+
+
+def test_duplicate_reading_saves_no_events():
+    storage = FakeStorage(saved=False)
+    main.handle_reading(storage, make_reading(temperature=95.0))
+    assert storage.saved_events == []
+
+
+def test_storage_error_is_logged_not_raised(caplog):
+    storage = FakeStorage(error=RuntimeError("MySQL is down"))
+    with caplog.at_level(logging.ERROR):
+        main.handle_reading(storage, make_reading())
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+# The whole application
+
+@pytest.fixture
+def parts(monkeypatch):
+    """Replace every module with a fake and remember what main() did with them."""
+    parts = {"run_error": None}
+
+    class FakeLive:
+        pass
+
+    class FakeListener:
+        def __init__(self, live, on_reading):
+            self.live = live
+            self.on_reading = on_reading
+            self.started = False
+            self.stopped = False
+            parts["listener"] = self
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+    class FakeApp:
+        def __init__(self, live, storage):
+            self.live = live
+            self.storage = storage
+            self.settings = None
+            parts["app"] = self
+
+        def run(self, **settings):
+            self.settings = settings
+            parts["started_before_run"] = parts["listener"].started
+            if parts["run_error"]:
+                raise parts["run_error"]
+
+    def fake_storage(mysql_config):
+        parts["storage"] = FakeStorage(mysql_config)
+        return parts["storage"]
+
+    monkeypatch.setattr(main, "LiveState", FakeLive)
+    monkeypatch.setattr(main, "Storage", fake_storage)
+    monkeypatch.setattr(main, "MqttListener", FakeListener)
+    monkeypatch.setattr(main, "create_app", FakeApp)
+    return parts
+
+
+def test_main_runs_app_on_configured_port(parts):
     main.main()
-    assert app.settings["host"] == "0.0.0.0"
-    assert app.settings["port"] == config.APP_PORT
+    assert parts["app"].settings["host"] == "0.0.0.0"
+    assert parts["app"].settings["port"] == config.APP_PORT
+
+
+def test_storage_uses_mysql_config(parts):
+    main.main()
+    assert parts["storage"].mysql_config == config.MYSQL_CONFIG
+
+
+def test_dashboard_gets_the_live_state_and_storage(parts):
+    main.main()
+    assert parts["app"].live is parts["listener"].live
+    assert parts["app"].storage is parts["storage"]
+
+
+def test_listener_starts_before_the_web_server(parts):
+    main.main()
+    assert parts["started_before_run"] is True
+
+
+def test_listener_stops_when_the_web_server_stops(parts):
+    main.main()
+    assert parts["listener"].stopped is True
+
+
+def test_listener_stops_when_the_web_server_fails(parts):
+    parts["run_error"] = RuntimeError("port is busy")
+    with pytest.raises(RuntimeError):
+        main.main()
+    assert parts["listener"].stopped is True
+
+
+def test_received_reading_reaches_storage(parts):
+    main.main()
+    reading = make_reading(temperature=95.0)
+    parts["listener"].on_reading(reading)
+    assert parts["storage"].readings == [reading]
+    assert [event.kind for event in parts["storage"].saved_events] == ["high_temperature"]
