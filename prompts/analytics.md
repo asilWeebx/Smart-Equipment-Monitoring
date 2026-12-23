@@ -38,4 +38,11 @@ of the simulator, see docs/data_dictionary.md).
   can give several events. Without events return an empty list.
   Event.device_id and Event.timestamp are copied from the reading.
 
-Write a one-line English docstring in each function.
+Start each function with its docstring:
+      def summary(readings, field):
+          """Return the average and peak of one telemetry field."""
+      def compare_machines(readings):
+          """Return the temperature and vibration summary of each machine."""
+      def detect_events(reading, thresholds):
+          """Return an Event for every alarm limit the reading crossed."""
+Put a short English comment above each of the three alarm rules.

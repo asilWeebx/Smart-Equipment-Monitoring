@@ -17,3 +17,11 @@ Both functions call one helper, draw_chart(readings, field, title, unit) -> byte
 6. figure.autofmt_xdate(), then save with figure.savefig(buffer, format="png")
    and return buffer.getvalue()
 The titles are "Temperature" and "Vibration".
+
+Start each function with its docstring:
+      def draw_chart(readings, field, title, unit):
+          """Draw one telemetry field over time and return the PNG bytes."""
+      def temperature_chart(readings):
+          """Return the temperature chart as PNG bytes."""
+      def vibration_chart(readings):
+          """Return the vibration chart as PNG bytes."""
