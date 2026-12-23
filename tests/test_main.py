@@ -1,5 +1,7 @@
+import ast
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -153,6 +155,18 @@ def test_listener_stops_when_the_web_server_fails(parts):
     with pytest.raises(RuntimeError):
         main.main()
     assert parts["listener"].stopped is True
+
+
+def test_main_starts_when_run_as_a_script():
+    # Docker starts the application with "python main.py"
+    tree = ast.parse(Path(main.__file__).read_text(encoding="utf-8"))
+    blocks = [ast.unparse(node) for node in tree.body if isinstance(node, ast.If)]
+    assert "if __name__ == '__main__':\n    main()" in blocks
+
+
+def test_functions_have_docstrings():
+    assert main.handle_reading.__doc__
+    assert main.main.__doc__
 
 
 def test_received_reading_reaches_storage(parts):

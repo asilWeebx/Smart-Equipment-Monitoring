@@ -38,6 +38,11 @@ main():
           listener.stop()
   so the MQTT client stops when the web server stops or fails.
 
-Call main() only inside if __name__ == "__main__".
-Write short, simple functions that a student can explain, with a one-line
-docstring each.
+Give handle_reading and main a one-line docstring each, for example
+    """Save one reading and its alarm events."""
+Write short, simple functions that a student can explain.
+
+The file must end with these two lines, because Docker starts the application
+with "python main.py":
+    if __name__ == "__main__":
+        main()
