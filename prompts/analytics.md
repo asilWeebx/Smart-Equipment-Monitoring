@@ -17,9 +17,14 @@ of the simulator, see docs/data_dictionary.md).
       groups = {}
       for reading in readings:
           groups.setdefault(reading.device_id, []).append(reading)
-  Return a dict with one item for each device_id and its group:
-      {"temperature": summary(group, "temperature"),
-       "vibration": summary(group, "vibration")}
+  Then build the result. Its keys are the device ids:
+      result = {}
+      for device_id, group in groups.items():
+          result[device_id] = {
+              "temperature": summary(group, "temperature"),
+              "vibration": summary(group, "vibration"),
+          }
+      return result
   There is no oil level in the comparison. An empty list gives an empty dict.
 - detect_events(reading, thresholds) -> list of Event. It finds too high temperature,
   too high vibration and too low oil level.
