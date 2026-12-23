@@ -34,9 +34,13 @@ def parse_message(topic: str, payload: bytes) -> Reading:
         timestamp = datetime.fromisoformat(data["timestamp"])
     except (TypeError, ValueError) as error:
         raise InvalidMessage("invalid timestamp") from error
+    try:
+        sequence = int(data["sequence"])
+    except (TypeError, ValueError) as error:
+        raise InvalidMessage("invalid sequence") from error
     return Reading(topic=topic, device_id=str(data["device_id"]),
                   timestamp=timestamp, run_id=str(data["run_id"]),
-                  sequence=int(data["sequence"]), synthetic=bool(data["synthetic"]),
+                  sequence=sequence, synthetic=bool(data["synthetic"]),
                   telemetry={key: data[key] for key in TELEMETRY_KEYS})
 
 class LiveState:
