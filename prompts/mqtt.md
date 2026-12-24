@@ -108,18 +108,27 @@ Write these constants exactly like this. NUMBER_KEYS maps the JSON key to the na
   6. client.connect_async(config.MQTT_HOST, config.MQTT_PORT)
   7. client.loop_start()
   start() does not call subscribe.
-  on_connect(client, userdata, flags, reason_code, properties):
-      if reason_code.is_failure:
-          logging.warning(...) and return
-      client.subscribe(config.MQTT_TOPIC)
-      self._live.set_connected(True)
-  on_connect must call client.subscribe, the subscription is made only there.
-  on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
-  call live.set_connected(False).
-  on_message(client, userdata, message): reading = parse_message(message.topic,
-  message.payload), then live.update(reading) and on_reading(reading).
-  An InvalidMessage is logged with logging.warning and skipped.
-  stop() uses the stored client. It is None when start() found no host:
-      if self._client is not None:
-          self._client.loop_stop()
-          self._client.disconnect()
+  After start() the class has exactly these four methods. Write all four of them:
+      def on_connect(self, client, userdata, flags, reason_code, properties):
+          if reason_code.is_failure:
+              logging.warning("MQTT connection failed")
+              return
+          client.subscribe(config.MQTT_TOPIC)
+          self._live.set_connected(True)
+
+      def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
+          self._live.set_connected(False)
+
+      def on_message(self, client, userdata, message):
+          try:
+              reading = parse_message(message.topic, message.payload)
+              self._live.update(reading)
+              self._on_reading(reading)
+          except InvalidMessage as error:
+              logging.warning("Invalid MQTT message: %s", error)
+
+      def stop(self):
+          if self._client is not None:
+              self._client.loop_stop()
+              self._client.disconnect()
+  self._client is None in stop() when start() found no host.
