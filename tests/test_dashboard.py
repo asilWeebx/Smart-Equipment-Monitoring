@@ -21,7 +21,7 @@ TELEMETRY = {
     "oil_level": 81.0,
     "voltage": 400.2,
     "current": 38.5,
-    "power": 21.3,
+    "humidity": 45.0,
     "noise_level": 78.0,
     "operating_hours": 1203.5,
 }
@@ -118,6 +118,7 @@ def test_page_shows_configured_thresholds(monkeypatch):
 def test_page_knows_all_telemetry_fields(client):
     page = client.get("/").text
     assert all(f"{field}: [" in page for field in TELEMETRY)
+    assert "power: [" not in page
 
 
 # Live data
