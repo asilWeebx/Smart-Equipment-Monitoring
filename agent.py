@@ -303,15 +303,15 @@ def develop(task, files, test_file):
     return False
 
 
-# Aider commits and pushes with its /git command.
+# Aider commits and pushes with its /git command, only the files of the module.
 # The Co-authored-by line names Aider as co-author, as in Aider's own commits.
 
-def aider_push(task, branch):
+def aider_push(task, files, branch):
     title = re.sub(r"[^\w\s.,:;()/=+'#@\[\]-]", "", task.splitlines()[0])
     coauthor = f"Co-authored-by: aider ({CODING_MODEL}) <aider@aider.chat>"
 
     GIT_COMMANDS.write_text(
-        f'/git commit -a -m "RAG agent: {title}" -m "{coauthor}"\n'
+        f'/git commit -m "RAG agent: {title}" -m "{coauthor}" -- {" ".join(files)}\n'
         f"/git push -u origin {branch}\n",
         encoding="utf-8"
     )
@@ -355,7 +355,7 @@ def publish(task, files, branch):
         print("Changes remain local.")
         return
 
-    if not aider_push(task, branch):
+    if not aider_push(task, files, branch):
         print("Git operation failed.")
         return
 
