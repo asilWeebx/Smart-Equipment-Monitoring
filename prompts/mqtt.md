@@ -92,43 +92,52 @@ Write these constants exactly like this. NUMBER_KEYS maps the JSON key to the na
           }
       return {"connected": self._connected, "devices": devices}
   snapshot() returns every device, stale devices too.
-- class MqttListener with __init__(live, on_reading), start() and stop().
-  __init__ stores live and on_reading and sets self._client = None.
-  start() begins with this check, so the dashboard also works without a broker:
-      if not config.MQTT_HOST:
-          logging.warning("MQTT_HOST is empty, the dashboard starts without MQTT")
-          return
-  Then start() does these steps in this order:
-  1. client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), then self._client = client
-  2. assign client.on_connect, client.on_disconnect and client.on_message
-  3. when config.MQTT_TLS is True: client.tls_set(ca_certs=config.MQTT_CA_CERTS or None)
-  4. only when config.MQTT_USERNAME is not empty:
-     client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD)
-  5. client.reconnect_delay_set(min_delay=1, max_delay=30)
-  6. client.connect_async(config.MQTT_HOST, config.MQTT_PORT)
-  7. client.loop_start()
-  start() does not call subscribe.
-  After start() the class has exactly these four methods. Write all four of them:
-      def on_connect(self, client, userdata, flags, reason_code, properties):
-          if reason_code.is_failure:
-              logging.warning("MQTT connection failed")
-              return
-          client.subscribe(config.MQTT_TOPIC)
-          self._live.set_connected(True)
+- class MqttListener with six methods, in this order: __init__, on_connect,
+  on_disconnect, on_message, start, stop. Write the whole class like this:
+      class MqttListener:
+          """Receive the messages of the broker in a background thread."""
 
-      def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
-          self._live.set_connected(False)
+          def __init__(self, live, on_reading):
+              self._live = live
+              self._on_reading = on_reading
+              self._client = None
 
-      def on_message(self, client, userdata, message):
-          try:
-              reading = parse_message(message.topic, message.payload)
-              self._live.update(reading)
-              self._on_reading(reading)
-          except InvalidMessage as error:
-              logging.warning("Invalid MQTT message: %s", error)
+          def on_connect(self, client, userdata, flags, reason_code, properties):
+              if reason_code.is_failure:
+                  logging.warning("MQTT connection failed")
+                  return
+              client.subscribe(config.MQTT_TOPIC)
+              self._live.set_connected(True)
 
-      def stop(self):
-          if self._client is not None:
-              self._client.loop_stop()
-              self._client.disconnect()
-  self._client is None in stop() when start() found no host.
+          def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
+              self._live.set_connected(False)
+
+          def on_message(self, client, userdata, message):
+              try:
+                  reading = parse_message(message.topic, message.payload)
+                  self._live.update(reading)
+                  self._on_reading(reading)
+              except InvalidMessage as error:
+                  logging.warning("Invalid MQTT message: %s", error)
+
+          def start(self):
+              if not config.MQTT_HOST:
+                  logging.warning("MQTT_HOST is empty, the dashboard starts without MQTT")
+                  return
+              client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+              self._client = client
+              client.on_connect = self.on_connect
+              client.on_disconnect = self.on_disconnect
+              client.on_message = self.on_message
+              if config.MQTT_TLS:
+                  client.tls_set(ca_certs=config.MQTT_CA_CERTS or None)
+              if config.MQTT_USERNAME:
+                  client.username_pw_set(config.MQTT_USERNAME, config.MQTT_PASSWORD)
+              client.reconnect_delay_set(min_delay=1, max_delay=30)
+              client.connect_async(config.MQTT_HOST, config.MQTT_PORT)
+              client.loop_start()
+
+          def stop(self):
+              if self._client is not None:
+                  self._client.loop_stop()
+                  self._client.disconnect()
