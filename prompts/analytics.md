@@ -3,8 +3,8 @@ Create analytics.py with the calculations and alarm rules.
 The only import is: from reading import Event, Reading
 The file has three plain functions and no classes. Results are plain dicts and lists.
 Do not import config: the limits are given as the thresholds parameter.
-The telemetry keys are "temperature", "vibration" and "oil_level" (provisional keys
-of the simulator, see docs/data_dictionary.md).
+The telemetry keys are "temperature", "vibration" and "oil_level"
+(the names in telemetry, see docs/data_dictionary.md).
 
 - summary(readings, field) -> {"average": float, "peak": float}.
   The values are reading.telemetry[field] of every reading. Peak is the maximum.

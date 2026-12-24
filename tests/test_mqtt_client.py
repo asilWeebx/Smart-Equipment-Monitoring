@@ -14,19 +14,36 @@ from reading import Reading
 
 TOPIC = "group01/industrial/machine01"
 
+# Telemetry of a real message from the teacher's broker
+PAYLOAD = {
+    "temperature_c": 59.49,
+    "vibration_mm_s": 2.27,
+    "pressure_bar": 4.81,
+    "rotational_speed_rpm": 1420,
+    "current_a": 7.66,
+    "supply_voltage_v": 231.38,
+    "oil_level_percent": 80.18,
+    "motor_load_percent": 56.88,
+    "humidity_percent": 40.23,
+    "noise_db": 65.12,
+    "running": True,
+    "operating_hours": 130.73944,
+}
+
+# The same values with the names used in the application
 TELEMETRY = {
-    "temperature": 72.5,
-    "vibration": 2.1,
-    "pressure": 6.2,
-    "rotational_speed": 1480,
-    "electrical_load": 64.0,
+    "temperature": 59.49,
+    "vibration": 2.27,
+    "pressure": 4.81,
+    "rotational_speed": 1420,
+    "current": 7.66,
+    "voltage": 231.38,
+    "oil_level": 80.18,
+    "electrical_load": 56.88,
+    "humidity": 40.23,
+    "noise_level": 65.12,
     "status": "running",
-    "oil_level": 81.0,
-    "voltage": 400.2,
-    "current": 38.5,
-    "power": 21.3,
-    "noise_level": 78.0,
-    "operating_hours": 1203.5,
+    "operating_hours": 130.73944,
 }
 
 
@@ -37,7 +54,7 @@ def make_message(**changes):
         "run_id": "run-1",
         "sequence": 7,
         "synthetic": True,
-        **TELEMETRY,
+        **PAYLOAD,
     }
     message.update(changes)
     return message
@@ -104,7 +121,7 @@ def test_json_that_is_not_an_object_is_rejected(payload):
         parse_message(TOPIC, payload)
 
 
-@pytest.mark.parametrize("key", ["temperature", "oil_level", "device_id", "sequence"])
+@pytest.mark.parametrize("key", [*PAYLOAD, "device_id", "timestamp", "run_id", "sequence", "synthetic"])
 def test_missing_field_is_rejected(key):
     message = make_message()
     del message[key]
@@ -118,18 +135,61 @@ def test_invalid_timestamp_is_rejected():
         parse_message(TOPIC, encode(make_message(timestamp="yesterday")))
 
 
-@pytest.mark.parametrize("sequence", ["abc", None, [1]])
-def test_sequence_that_is_not_a_number_is_rejected(sequence):
+def test_time_is_changed_to_utc():
+    reading = parse_message(TOPIC, encode(make_message(timestamp="2026-12-23T15:00:00+05:00")))
+    assert reading.timestamp.isoformat() == "2026-12-23T10:00:00+00:00"
+
+
+@pytest.mark.parametrize("timestamp", [None, 5, "2026-12-23T10:00:00", "0001-01-01T00:00:00+05:00"])
+def test_time_without_zone_or_out_of_range_is_rejected(timestamp):
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, encode(make_message(timestamp=timestamp)))
+
+
+@pytest.mark.parametrize("key", [key for key in PAYLOAD if key != "running"])
+@pytest.mark.parametrize("value", ["hot", None, True, float("nan"), float("inf"), 10 ** 400])
+def test_telemetry_that_is_not_a_normal_number_is_rejected(key, value):
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, encode(make_message(**{key: value})))
+
+
+@pytest.mark.parametrize("key", ["running", "synthetic"])
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_flag_that_is_not_a_boolean_is_rejected(key, value):
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, encode(make_message(**{key: value})))
+
+
+def test_stopped_machine():
+    reading = parse_message(TOPIC, encode(make_message(running=False, current_a=0)))
+    assert reading.telemetry["status"] == "stopped"
+    assert reading.telemetry["current"] == 0
+
+
+def test_device_must_match_the_topic():
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, encode(make_message(device_id="machine02")))
+
+
+@pytest.mark.parametrize("payload", [b"[" * 200000, b'{"sequence": ' + b"9" * 5000 + b"}"])
+def test_extreme_json_is_rejected(payload):
+    with pytest.raises(InvalidMessage):
+        parse_message(TOPIC, payload)
+
+
+@pytest.mark.parametrize("sequence", ["abc", None, [1], True, 1.5, float("inf")])
+def test_sequence_that_is_not_an_integer_is_rejected(sequence):
     with pytest.raises(InvalidMessage):
         parse_message(TOPIC, encode(make_message(sequence=sequence)))
 
 
-def test_listener_survives_a_bad_sequence(fake_client):
+@pytest.mark.parametrize("sequence", ["abc", float("inf")])
+def test_listener_survives_a_bad_sequence(fake_client, sequence):
     received = []
     MqttListener(LiveState(), received.append).start()
 
     bad = mqtt.MQTTMessage(topic=TOPIC.encode())
-    bad.payload = encode(make_message(sequence="abc"))
+    bad.payload = encode(make_message(sequence=sequence))
     fake_client.on_message(fake_client, None, bad)
 
     assert received == []
@@ -139,6 +199,8 @@ def test_listener_survives_a_bad_sequence(fake_client):
     "group01/office/printer01",
     "group02/industrial/machine01",
     "group01/industrial",
+    "group01/industrial/machine99",
+    "group01/industrial/machine01/extra",
 ])
 def test_unsupported_topic_is_rejected(topic):
     with pytest.raises(InvalidMessage):
@@ -167,9 +229,9 @@ def test_snapshot_shows_connection():
 
 def test_snapshot_keeps_latest_reading_of_each_device(clock):
     live = LiveState()
-    live.update(parse_message(TOPIC, encode(make_message(temperature=70.0))))
+    live.update(parse_message(TOPIC, encode(make_message(temperature_c=70.0))))
     clock["time"] = 1002.0
-    live.update(parse_message(TOPIC, encode(make_message(temperature=75.0, sequence=8))))
+    live.update(parse_message(TOPIC, encode(make_message(temperature_c=75.0, sequence=8))))
     live.update(parse_message(
         "group01/industrial/machine02", encode(make_message(device_id="machine02"))
     ))
@@ -224,6 +286,16 @@ def test_listener_without_tls_and_user(fake_client, monkeypatch):
 
     fake_client.tls_set.assert_not_called()
     fake_client.username_pw_set.assert_not_called()
+
+
+def test_listener_without_host_does_not_stop_the_application(fake_client, monkeypatch):
+    monkeypatch.setattr(config, "MQTT_HOST", "")
+    listener = MqttListener(LiveState(), lambda reading: None)
+
+    listener.start()
+    listener.stop()
+
+    fake_client.connect_async.assert_not_called()
 
 
 def test_listener_handles_connection_and_messages(fake_client):

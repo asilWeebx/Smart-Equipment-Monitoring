@@ -12,13 +12,13 @@ The list is `DOCUMENTATION` in `agent.py`. Chunks are counted after the last reb
 | MQTT with Paho | Paho client reference, migration to version 2 | 54 + 8 |
 | MQTT over TLS | Mosquitto TLS manual, `tls_set` in the Paho client reference | 2 |
 | Flask and JSON APIs | Flask quickstart, JavaScript `fetch` pattern | 30 + 9 |
-| JSON and the data dictionary | Python `json`, errors and exceptions, `docs/data_dictionary.md` | 25 + 22 + 2 |
+| JSON and the data dictionary | Python `json`, errors and exceptions, `docs/data_dictionary.md` | 25 + 22 + 3 |
 | Threads and thread safety | Python `threading`, `queue` | 41 + 10 |
 | MySQL | Connector/Python connect, insert, select; `INSERT ... ON DUPLICATE KEY` | 6 + 4 + 4 + 11 |
 | Matplotlib | Quick start, Matplotlib in a web server | 21 + 2 |
 | Pytest | Flask testing, pytest assert, fixtures, monkeypatch, `unittest.mock` | 10 + 20 + 56 + 16 + 92 |
 
-In total, 445 chunks from 21 sources.
+In total, 446 chunks from 21 sources.
 
 ## How it works
 
