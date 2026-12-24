@@ -248,6 +248,10 @@ def generate_code(task, files, test_file):
     ]
     read_options = []
 
+    # The page is long, so the model writes only the changed lines of it
+    has_page = any(name.endswith(".html") for name in files)
+    edit_format = "diff" if has_page else "whole"
+
     for name in references:
         if name not in files and Path(name).exists():
             read_options += ["--read", name]
@@ -255,7 +259,8 @@ def generate_code(task, files, test_file):
     return subprocess.run([
         "aider",
         "--model", CODING_MODEL,
-        "--edit-format", "whole",
+        "--edit-format", edit_format,
+        "--no-auto-lint",
         "--map-tokens", "0",
         "--no-analytics",
         "--no-auto-commits",
