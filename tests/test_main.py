@@ -12,9 +12,15 @@ from reading import Reading
 NOW = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
 
 
-def make_reading(temperature=60.0, vibration=2.0, oil_level=70.0):
+@pytest.fixture(autouse=True)
+def no_active_alarms():
+    """Every test starts without alarms of the test before it."""
+    main.active_alarms.clear()
+
+
+def make_reading(temperature=60.0, vibration=2.0, oil_level=70.0, device_id="machine01"):
     telemetry = {"temperature": temperature, "vibration": vibration, "oil_level": oil_level}
-    return Reading("group01/industrial/machine01", "machine01", NOW, "run-1", 1, True, telemetry)
+    return Reading("group01/industrial/" + device_id, device_id, NOW, "run-1", 1, True, telemetry)
 
 
 class FakeStorage:
@@ -66,6 +72,58 @@ def test_duplicate_reading_saves_no_events():
     storage = FakeStorage(saved=False)
     main.handle_reading(storage, make_reading(temperature=95.0))
     assert storage.saved_events == []
+
+
+# One alarm is one event: it is saved when the alarm starts, not every second
+
+def test_lasting_alarm_is_saved_once():
+    storage = FakeStorage()
+    for temperature in (95.0, 96.0, 97.0):
+        main.handle_reading(storage, make_reading(temperature=temperature))
+    assert [event.value for event in storage.saved_events] == [95.0]
+    assert len(storage.readings) == 3
+
+
+def test_alarm_is_saved_again_after_a_normal_value():
+    storage = FakeStorage()
+    for temperature in (95.0, 60.0, 96.0):
+        main.handle_reading(storage, make_reading(temperature=temperature))
+    assert [event.value for event in storage.saved_events] == [95.0, 96.0]
+
+
+def test_second_alarm_is_saved_while_the_first_lasts():
+    storage = FakeStorage()
+    main.handle_reading(storage, make_reading(temperature=95.0))
+    main.handle_reading(storage, make_reading(temperature=95.0, vibration=7.0))
+    assert [event.kind for event in storage.saved_events] == ["high_temperature", "high_vibration"]
+
+
+def test_machines_have_separate_alarms():
+    storage = FakeStorage()
+    for device_id in ("machine01", "machine02", "machine01", "machine02"):
+        main.handle_reading(storage, make_reading(temperature=95.0, device_id=device_id))
+    assert [event.device_id for event in storage.saved_events] == ["machine01", "machine02"]
+
+
+def test_event_is_saved_later_when_mysql_failed():
+    storage = FakeStorage(error=RuntimeError("MySQL is down"))
+    main.handle_reading(storage, make_reading(temperature=95.0))
+    storage.error = None
+    main.handle_reading(storage, make_reading(temperature=96.0))
+    assert [event.value for event in storage.saved_events] == [96.0]
+
+
+def test_event_is_saved_later_when_only_the_event_failed(monkeypatch):
+    storage = FakeStorage()
+
+    def broken_save(event):
+        raise RuntimeError("MySQL is down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "save_event", broken_save)
+        main.handle_reading(storage, make_reading(temperature=95.0))
+    main.handle_reading(storage, make_reading(temperature=96.0))
+    assert [event.value for event in storage.saved_events] == [96.0]
 
 
 def test_storage_error_is_logged_not_raised(caplog):
