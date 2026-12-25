@@ -54,6 +54,9 @@ Every setting is read from the environment or `.env` by `config.py`.
 | `ALARM_OIL_LEVEL_LOW` | `25` | Event when the oil level is below it, % |
 | `STALE_SECONDS` | `10` | Data of a machine older than this is marked stale |
 
+An event is saved when an alarm starts, not every second while it lasts. After a
+restart of the application an alarm that still lasts is saved once more.
+
 The alarm defaults follow the warning limits of the simulator. The vibration
 limit is the start of zone C of ISO 10816 for large machines. Change them in
 `.env` when the Data Dictionary gives other limits.

@@ -5,14 +5,21 @@ from app import create_app
 from mqtt_client import LiveState, MqttListener
 from storage import Storage
 
+# The alarms that last now: device id -> set of event kinds
+active_alarms = {}
+
 def handle_reading(storage, reading):
-    """Save one reading and its alarm events."""
+    """Save one reading and the alarms that start with it."""
     try:
         saved = storage.save_reading(reading)
         if not saved:
             return
-        for event in detect_events(reading, config.ALARM_THRESHOLDS):
-            storage.save_event(event)
+        events = detect_events(reading, config.ALARM_THRESHOLDS)
+        active = active_alarms.get(reading.device_id, set())
+        for event in events:
+            if event.kind not in active:
+                storage.save_event(event)
+        active_alarms[reading.device_id] = {event.kind for event in events}
     except Exception as e:
         logging.exception("Could not save the reading")
 

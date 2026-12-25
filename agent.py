@@ -248,6 +248,10 @@ def generate_code(task, files, test_file):
     ]
     read_options = []
 
+    # The page is long, so the model writes only the changed lines of it
+    has_page = any(name.endswith(".html") for name in files)
+    edit_format = "diff" if has_page else "whole"
+
     for name in references:
         if name not in files and Path(name).exists():
             read_options += ["--read", name]
@@ -255,7 +259,8 @@ def generate_code(task, files, test_file):
     return subprocess.run([
         "aider",
         "--model", CODING_MODEL,
-        "--edit-format", "whole",
+        "--edit-format", edit_format,
+        "--no-auto-lint",
         "--map-tokens", "0",
         "--no-analytics",
         "--no-auto-commits",
@@ -298,15 +303,15 @@ def develop(task, files, test_file):
     return False
 
 
-# Aider commits and pushes with its /git command.
+# Aider commits and pushes with its /git command, only the files of the module.
 # The Co-authored-by line names Aider as co-author, as in Aider's own commits.
 
-def aider_push(task, branch):
+def aider_push(task, files, branch):
     title = re.sub(r"[^\w\s.,:;()/=+'#@\[\]-]", "", task.splitlines()[0])
     coauthor = f"Co-authored-by: aider ({CODING_MODEL}) <aider@aider.chat>"
 
     GIT_COMMANDS.write_text(
-        f'/git commit -a -m "RAG agent: {title}" -m "{coauthor}"\n'
+        f'/git commit -m "RAG agent: {title}" -m "{coauthor}" -- {" ".join(files)}\n'
         f"/git push -u origin {branch}\n",
         encoding="utf-8"
     )
@@ -350,7 +355,7 @@ def publish(task, files, branch):
         print("Changes remain local.")
         return
 
-    if not aider_push(task, branch):
+    if not aider_push(task, files, branch):
         print("Git operation failed.")
         return
 
